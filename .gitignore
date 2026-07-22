@@ -36,3 +36,5 @@ apps/api/prisma/dev.db
 # misc
 coverage/
 .claude/
+.vercel
+.env*
