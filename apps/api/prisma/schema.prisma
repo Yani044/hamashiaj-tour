@@ -1,0 +1,438 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────────────────────
+
+enum UserRole {
+  CLIENTE
+  ADMIN
+}
+
+enum PublishStatus {
+  DRAFT
+  PUBLISHED
+  HIDDEN
+}
+
+enum GroupTripStatus {
+  OPEN
+  FULL
+  CLOSED
+}
+
+enum CalendarDayStatus {
+  AVAILABLE
+  BOOKED
+  BLOCKED
+}
+
+enum CategoryAppliesTo {
+  ACCOMMODATION
+  EXCURSION
+  GROUP_TRIP
+  PACKAGE
+}
+
+enum ProductType {
+  ACCOMMODATION
+  EXCURSION
+  GROUP_TRIP
+  PACKAGE
+}
+
+enum InquirySentVia {
+  WHATSAPP
+}
+
+enum InquiryStatus {
+  NEW
+  CONTACTED
+  CLOSED
+}
+
+// ─────────────────────────────────────────────────────────────
+// Identidad
+// ─────────────────────────────────────────────────────────────
+
+// Solo ADMIN inicia sesión en el MVP. El rol CLIENTE queda modelado
+// para habilitar cuentas de cliente en una fase futura sin migrar el esquema.
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  phone        String?
+  role         UserRole @default(ADMIN)
+  avatarUrl    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Catálogo transversal
+// ─────────────────────────────────────────────────────────────
+
+model Destination {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  country     String
+  province    String?
+  city        String?
+  description String?
+  imageUrl    String?
+  featured    Boolean  @default(false)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  accommodations Accommodation[]
+  excursions     Excursion[]
+  groupTrips     GroupTrip[]
+  packages       Package[]
+
+  @@map("destinations")
+}
+
+model Category {
+  id        String            @id @default(cuid())
+  name      String
+  slug      String            @unique
+  appliesTo CategoryAppliesTo
+  createdAt DateTime          @default(now())
+
+  accommodations Accommodation[]
+
+  @@map("categories")
+}
+
+model Service {
+  id   String  @id @default(cuid())
+  name String
+  icon String?
+
+  accommodations Accommodation[] @relation("AccommodationServices")
+
+  @@map("services")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Alojamientos
+// ─────────────────────────────────────────────────────────────
+
+model Accommodation {
+  id           String        @id @default(cuid())
+  name         String
+  slug         String        @unique
+  description  String?
+  address      String?
+  lat          Float?
+  lng          Float?
+  roomCount    Int?
+  maxCapacity  Int?
+  checkInTime  String?
+  checkOutTime String?
+  policies     String?
+  basePrice    Decimal       @db.Decimal(10, 2)
+  status       PublishStatus @default(DRAFT)
+  featured     Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  categoryId    String?
+  category      Category?   @relation(fields: [categoryId], references: [id])
+  destinationId String
+  destination   Destination @relation(fields: [destinationId], references: [id])
+
+  amenities    Service[]     @relation("AccommodationServices")
+  seasons      Season[]
+  calendarDays CalendarDay[]
+  images       Image[]
+  reviews      Review[]
+  favorites    Favorite[]
+  inquiries    Inquiry[]
+  promotions   Promotion[]
+
+  @@map("accommodations")
+}
+
+model Season {
+  id            String   @id @default(cuid())
+  name          String
+  startDate     DateTime
+  endDate       DateTime
+  priceModifier Decimal  @db.Decimal(5, 2)
+
+  accommodationId String
+  accommodation   Accommodation @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
+
+  @@map("seasons")
+}
+
+// Compartida entre Accommodation y Excursion (fechas de disponibilidad / salida).
+// Exactamente una de las dos FKs debe estar presente; se valida en el service.
+model CalendarDay {
+  id            String            @id @default(cuid())
+  date          DateTime          @db.Date
+  status        CalendarDayStatus @default(AVAILABLE)
+  priceOverride Decimal?          @db.Decimal(10, 2)
+
+  accommodationId String?
+  accommodation   Accommodation? @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
+  excursionId     String?
+  excursion       Excursion?     @relation(fields: [excursionId], references: [id], onDelete: Cascade)
+
+  @@unique([accommodationId, date])
+  @@unique([excursionId, date])
+  @@map("calendar_days")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Excursiones
+// ─────────────────────────────────────────────────────────────
+
+model Excursion {
+  id             String        @id @default(cuid())
+  name           String
+  slug           String        @unique
+  description    String?
+  duration       String?
+  includes       String[]      @default([])
+  excludes       String[]      @default([])
+  departurePoint String?
+  schedule       String?
+  price          Decimal       @db.Decimal(10, 2)
+  status         PublishStatus @default(DRAFT)
+  featured       Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  destinationId String
+  destination   Destination @relation(fields: [destinationId], references: [id])
+
+  calendarDays       CalendarDay[]
+  images             Image[]
+  reviews            Review[]
+  favorites          Favorite[]
+  inquiries          Inquiry[]
+  promotions         Promotion[]
+  includedInPackages Package[]     @relation("PackageIncludedExcursions")
+
+  @@map("excursions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Viajes grupales
+// ─────────────────────────────────────────────────────────────
+
+model GroupTrip {
+  id              String          @id @default(cuid())
+  name            String
+  slug            String          @unique
+  minPax          Int?
+  maxPax          Int?
+  availableSlots  Int             @default(0)
+  departureDate   DateTime
+  returnDate      DateTime
+  hotelInfo       String?
+  transportInfo   String?
+  coordinatorName String?
+  price           Decimal         @db.Decimal(10, 2)
+  status          GroupTripStatus @default(OPEN)
+  featured        Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  destinationId String
+  destination   Destination @relation(fields: [destinationId], references: [id])
+
+  itineraryDays ItineraryDay[]
+  images        Image[]
+  reviews       Review[]
+  favorites     Favorite[]
+  inquiries     Inquiry[]
+  promotions    Promotion[]
+
+  @@map("group_trips")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Paquetes turísticos (nacionales / internacionales)
+// ─────────────────────────────────────────────────────────────
+
+model Package {
+  id               String        @id @default(cuid())
+  name             String
+  slug             String        @unique
+  isInternational  Boolean       @default(false)
+  hotelInfo        String?
+  transportInfo    String?
+  duration         String?
+  servicesIncluded String[]      @default([])
+  requiredDocs     String?
+  price            Decimal       @db.Decimal(10, 2)
+  status           PublishStatus @default(DRAFT)
+  featured         Boolean       @default(false)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  destinationId String
+  destination   Destination @relation(fields: [destinationId], references: [id])
+
+  itineraryDays      ItineraryDay[]
+  includedExcursions Excursion[]    @relation("PackageIncludedExcursions")
+  images             Image[]
+  reviews            Review[]
+  favorites          Favorite[]
+  inquiries          Inquiry[]
+  promotions         Promotion[]
+
+  @@map("packages")
+}
+
+// Compartida entre GroupTrip y Package.
+model ItineraryDay {
+  id          String  @id @default(cuid())
+  dayNumber   Int
+  title       String
+  description String?
+
+  groupTripId String?
+  groupTrip   GroupTrip? @relation(fields: [groupTripId], references: [id], onDelete: Cascade)
+  packageId   String?
+  package     Package?   @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@map("itinerary_days")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Entidades transversales (polimorfismo vía FKs nullable)
+// Exactamente una FK de producto debe estar presente por fila; se valida en el service.
+// ─────────────────────────────────────────────────────────────
+
+model Image {
+  id       String  @id @default(cuid())
+  url      String
+  publicId String
+  order    Int     @default(0)
+  isMain   Boolean @default(false)
+
+  accommodationId String?
+  accommodation   Accommodation? @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
+  excursionId     String?
+  excursion       Excursion?     @relation(fields: [excursionId], references: [id], onDelete: Cascade)
+  groupTripId     String?
+  groupTrip       GroupTrip?     @relation(fields: [groupTripId], references: [id], onDelete: Cascade)
+  packageId       String?
+  package         Package?       @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@map("images")
+}
+
+model Review {
+  id          String   @id @default(cuid())
+  authorName  String
+  authorEmail String
+  rating      Int
+  comment     String
+  approved    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  accommodationId String?
+  accommodation   Accommodation? @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
+  excursionId     String?
+  excursion       Excursion?     @relation(fields: [excursionId], references: [id], onDelete: Cascade)
+  groupTripId     String?
+  groupTrip       GroupTrip?     @relation(fields: [groupTripId], references: [id], onDelete: Cascade)
+  packageId       String?
+  package         Package?       @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@map("reviews")
+}
+
+// MVP: favoritos de invitado, identificados por una clave de sesión de navegador (localStorage).
+// Preparado para vincular a userId cuando se habilite login de clientes.
+model Favorite {
+  id         String   @id @default(cuid())
+  sessionKey String
+  createdAt  DateTime @default(now())
+
+  accommodationId String?
+  accommodation   Accommodation? @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
+  excursionId     String?
+  excursion       Excursion?     @relation(fields: [excursionId], references: [id], onDelete: Cascade)
+  groupTripId     String?
+  groupTrip       GroupTrip?     @relation(fields: [groupTripId], references: [id], onDelete: Cascade)
+  packageId       String?
+  package         Package?       @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@index([sessionKey])
+  @@map("favorites")
+}
+
+// Registro interno de cada consulta enviada por WhatsApp (alimenta el panel admin).
+model Inquiry {
+  id            String         @id @default(cuid())
+  productType   ProductType
+  productLabel  String
+  checkIn       DateTime?      @db.Date
+  checkOut      DateTime?      @db.Date
+  passengers    Int?
+  customerName  String?
+  customerPhone String?
+  message       String
+  sentVia       InquirySentVia @default(WHATSAPP)
+  status        InquiryStatus  @default(NEW)
+  createdAt     DateTime       @default(now())
+
+  accommodationId String?
+  accommodation   Accommodation? @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
+  excursionId     String?
+  excursion       Excursion?     @relation(fields: [excursionId], references: [id], onDelete: Cascade)
+  groupTripId     String?
+  groupTrip       GroupTrip?     @relation(fields: [groupTripId], references: [id], onDelete: Cascade)
+  packageId       String?
+  package         Package?       @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@map("inquiries")
+}
+
+model Promotion {
+  id            String   @id @default(cuid())
+  title         String
+  description   String?
+  discountLabel String?
+  imageUrl      String?
+  startDate     DateTime
+  endDate       DateTime
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  accommodationId String?
+  accommodation   Accommodation? @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
+  excursionId     String?
+  excursion       Excursion?     @relation(fields: [excursionId], references: [id], onDelete: Cascade)
+  groupTripId     String?
+  groupTrip       GroupTrip?     @relation(fields: [groupTripId], references: [id], onDelete: Cascade)
+  packageId       String?
+  package         Package?       @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@map("promotions")
+}
+
+model SiteConfig {
+  key   String @id
+  value String
+
+  @@map("site_config")
+}

@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: hamashiaj-tour-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hamashiaj
+      POSTGRES_PASSWORD: hamashiaj_dev
+      POSTGRES_DB: hamashiaj_tour
+    ports:
+      - "5432:5432"
+    volumes:
+      - hamashiaj_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hamashiaj -d hamashiaj_tour"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  hamashiaj_postgres_data:
